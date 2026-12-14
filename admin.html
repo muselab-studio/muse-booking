@@ -474,15 +474,26 @@ function loadBookings(){
 }
 function renderBookings(list){
   var td=new Date(); td.setHours(0,0,0,0);
-  var tot=list.length, up=list.filter(function(b){ return b.date>=fmt(td); }).length;
-  document.getElementById('stats').innerHTML=stat(tot,'總預約數')+stat(up,'即將到來')+stat(tot-up,'已過去');
+  var active=list.filter(function(b){ return b.status!=='cancelled'; });
+  var canc=list.length-active.length;
+  var tot=active.length, up=active.filter(function(b){ return b.date>=fmt(td); }).length;
+  document.getElementById('stats').innerHTML=stat(tot,'總預約數')+stat(up,'即將到來')+stat(tot-up,'已過去')+stat(canc,'已取消');
   var tb=document.getElementById('btb');
-  if(!tot){ tb.innerHTML='<tr><td colspan="11"><div class="empty"><span>📭</span>目前沒有預約記錄</div></td></tr>'; return; }
+  if(!list.length){ tb.innerHTML='<tr><td colspan="11"><div class="empty"><span>📭</span>目前沒有預約記錄</div></td></tr>'; return; }
   var sorted=list.slice().sort(function(a,b){ return b.id - a.id; });
   tb.innerHTML=sorted.map(function(b){
     var sl=(b.slots||'').split(',').map(function(s){ return SN[s.trim()]||s.trim(); }).filter(Boolean).join('、');
-    return '<tr>'
-      +'<td style="font-weight:700;color:var(--pd);">'+b.date+'</td>'
+    var cancelled=b.status==='cancelled';
+    var rowStyle=cancelled?' style="opacity:.55;background:#faf5f5;"':'';
+    var dateCell=cancelled
+      ? '<span style="text-decoration:line-through;">'+b.date+'</span><br><span class="badge bd2">已取消</span>'
+      : b.date;
+    var depCell=cancelled ? '<span style="font-size:11px;color:var(--muted);">'+(b.cancelledAt?'取消於 '+b.cancelledAt:'—')+'</span>' : depositCell(b);
+    var actions=cancelled
+      ? '<td></td>'
+      : '<td style="display:flex;gap:6px;"><button class="ibtn" style="background:var(--pl);color:var(--pd);" onclick="editB('+b.id+')">編輯</button><button class="ibtn idel" onclick="delB('+b.id+')">取消預約</button></td>';
+    return '<tr'+rowStyle+'>'
+      +'<td style="font-weight:700;color:var(--pd);">'+dateCell+'</td>'
       +'<td>'+esc(b.name)+'</td>'
       +'<td>'+esc(b.phone)+'</td>'
       +'<td style="font-size:12px;">'+esc(b.email||'—')+'</td>'
@@ -490,20 +501,27 @@ function renderBookings(list){
       +'<td><span class="badge bs">'+b.outfits+' 套</span></td>'
       +'<td style="font-size:12px;">'+(b.addons||'—')+'</td>'
       +'<td style="font-size:12px;color:var(--muted);">'+(b.note||'—')+'</td>'
-      +'<td>'+depositCell(b)+'</td>'
+      +'<td>'+depCell+'</td>'
       +'<td style="font-size:11px;color:var(--muted);">'+b.timestamp+'</td>'
-      +'<td style="display:flex;gap:6px;"><button class="ibtn" style="background:var(--pl);color:var(--pd);" onclick="editB('+b.id+')">編輯</button><button class="ibtn idel" onclick="delB('+b.id+')">刪除</button></td>'
+      +actions
       +'</tr>';
   }).join('');
 }
 function stat(n,l){ return '<div class="stat"><div class="stat-n">'+n+'</div><div class="stat-l">'+l+'</div></div>'; }
 function delB(id){
-  if(!confirm('確定要刪除這筆預約？\n刪除後將自動寄送取消通知信給客人。')) return;
+  var b=allBookings.find(function(x){ return x.id===id; });
+  var nm=b?b.name:'';
+  var hasMail=b&&b.email&&b.email.indexOf('@')>-1;
+  if(!confirm('確定要取消「'+nm+'」的預約？\n'+(hasMail?'取消後將自動寄送取消通知信給客人，並釋出該時段。':'此預約沒有 Email，不會寄信，但會釋出該時段。'))) return;
   ld(1);
-  jsonp(GAS+'?action=deleteBooking&token='+encodeURIComponent(token)+'&id='+id, function(err,d){
+  jsonp(GAS+'?action=cancelBooking&token='+encodeURIComponent(token)+'&id='+id, function(err,d){
     ld(0);
-    if(!err&&d&&d.success){ toast('已刪除','ok'); loadBookings(); }
-    else toast('刪除失敗','err');
+    if(!err&&d&&d.success){
+      if(d.mailSent) toast('已取消，取消信已寄出','ok');
+      else toast('已取消，但取消信未寄出：'+(d.mailError||'未知原因'),'err');
+      loadBookings();
+    }
+    else toast((d&&d.message)||'取消失敗','err');
   });
 }
 
@@ -549,6 +567,7 @@ function initBlockCalendar(){
 function rebuildCaches(){
   bookedDatesCache={};
   allBookings.forEach(function(b){
+    if(b.status==='cancelled') return;
     var slots=(b.slots||'').split(',').map(function(s){return s.trim();}).filter(Boolean);
     if(!bookedDatesCache[b.date]) bookedDatesCache[b.date]=[];
     slots.forEach(function(s){ if(bookedDatesCache[b.date].indexOf(s)<0) bookedDatesCache[b.date].push(s); });
